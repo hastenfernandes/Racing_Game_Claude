@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Traffic Dodger</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #1a1a2e;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Orbitron', sans-serif;
+            overflow: hidden;
+        }
+
+        .game-container {
+            position: relative;
+        }
+
+        canvas {
+            display: block;
+            border-radius: 8px;
+            box-shadow: 0 0 40px rgba(0, 255, 136, 0.3);
+        }
+
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            border-radius: 8px;
+            transition: opacity 0.3s;
+        }
+
+        .overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .title {
+            font-size: 48px;
+            font-weight: 700;
+            color: #e74c3c;
+            text-shadow: 0 0 20px rgba(231, 76, 60, 0.8);
+            margin-bottom: 20px;
+        }
+
+        .subtitle {
+            font-size: 18px;
+            color: #00ff88;
+            margin-bottom: 40px;
+        }
+
+        .instructions {
+            font-size: 14px;
+            color: #ffffff;
+            text-align: center;
+            line-height: 2;
+            margin-bottom: 40px;
+        }
+
+        .instructions span {
+            color: #f4d03f;
+        }
+
+        .btn {
+            font-family: 'Orbitron', sans-serif;
+            font-size: 24px;
+            font-weight: 700;
+            padding: 15px 50px;
+            background: linear-gradient(135deg, #e74c3c, #c0392b);
+            color: #ffffff;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            text-transform: uppercase;
+            transition: all 0.2s;
+            box-shadow: 0 4px 20px rgba(231, 76, 60, 0.5);
+        }
+
+        .btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 6px 30px rgba(231, 76, 60, 0.8);
+        }
+
+        .game-over-title {
+            font-size: 42px;
+            font-weight: 700;
+            color: #e74c3c;
+            margin-bottom: 20px;
+        }
+
+        .final-score {
+            font-size: 28px;
+            color: #00ff88;
+            margin-bottom: 40px;
+        }
+
+        .final-score span {
+            color: #f4d03f;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="400" height="600"></canvas>
+        
+        <div class="overlay" id="startScreen">
+            <div class="title">TRAFFIC DODGER</div>
+            <div class="subtitle">RACE OR DIE</div>
+            <div class="instructions">
+                Use <span>← →</span> or <span>A D</span> to move<br>
+                Dodge the traffic!<br>
+                Collisions will slow you down<br>
+                Collect <span>🔥</span> for NITRO boost<br>
+                Collect <span>💥</span> to destroy traffic<br>
+                Collect <span>❤️</span> for extra life<br>
+                Press <span>SPACE</span> to use collected power-up
+            </div>
+            <button class="btn" id="startBtn">START</button>
+        </div>
+
+        <div class="overlay hidden" id="gameOverScreen">
+            <div class="game-over-title">GAME OVER</div>
+            <div class="final-score">SCORE: <span id="finalScore">0</span></div>
+            <button class="btn" id="restartBtn">RESTART</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreEl = document.getElementById('finalScore');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // Game constants
+        const CANVAS_WIDTH = 400;
+        const CANVAS_HEIGHT = 600;
+        const LANE_WIDTH = CANVAS_WIDTH / 3;
+        const CAR_WIDTH = 40;
+        const CAR_HEIGHT = 70;
+        const MAX_ENEMIES = 5;
+        const NEAR_MISS_DISTANCE = 25;
+        const POWERUP_SIZE = 30;
+
+        // Power-up types
+        const POWERUPS = {
+            SPEED: { name: 'NITRO', color: '#00ffff', icon: '🔥', duration: 180 },
+            ATTACK: { name: 'ATTACK', color: '#e74c3c', icon: '💥', duration: 0 },
+            LIFE: { name: 'LIFE', color: '#2ecc71', icon: '❤️', duration: 0 }
+        };
+
+        // Colors
+        const COLORS = {
+            road: '#2d2d44',
+            roadLine: '#f4d03f',
+            laneMarker: '#ffffff',
+            playerCar: '#e74c3c',
+            playerAccent: '#c0392b',
+            enemyColors: ['#3498db', '#9b59b6', '#1abc9c', '#f39c12', '#ecf0f1'],
+            uiText: '#ffffff',
+            uiAccent: '#00ff88'
+        };
+
+        // Game state
+        let gameState = 'START';
+        let score = 0;
+        let lives = 3;
+        let speed = 5;
+        let baseSpeed = 5;
+        let roadOffset = 0;
+        let screenShake = 0;
+        let collisionFlash = 0;
+
+        // Player
+        const player = {
+            x: CANVAS_WIDTH / 2 - CAR_WIDTH / 2,
+            y: CANVAS_HEIGHT - CAR_HEIGHT - 30,
+            width: CAR_WIDTH,
+            height: CAR_HEIGHT,
+            velocityX: 0,
+            maxVelocity: 8,
+            acceleration: 0.8,
+            friction: 0.85,
+            invincible: false,
+            invincibleTimer: 0
+        };
+
+        // Enemies
+        let enemies = [];
+        let spawnTimer = 0;
+        let spawnInterval = 90;
+
+        // Power-ups
+        let powerups = [];
+        let powerupSpawnTimer = 0;
+        let activePowerup = null;
+        let powerupTimer = 0;
+        let collectedPowerup = null;
+
+        // Particles
+        let particles = [];
+
+        // Input
+        const keys = {
+            left: false,
+            right: false,
+            space: false
+        };
+
+        // Event listeners
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+            if (e.key === ' ' && gameState !== 'PLAYING') {
+                if (gameState === 'START') startGame();
+                else if (gameState === 'GAME_OVER') restartGame();
+            }
+            // Activate power-up with space
+            if (e.key === ' ' && gameState === 'PLAYING' && collectedPowerup) {
+                activatePowerup(collectedPowerup);
+                collectedPowerup = null;
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+        });
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', restartGame);
+
+        // Handle window blur
+        window.addEventListener('blur', () => {
+            if (gameState === 'PLAYING') {
+                keys.left = false;
+                keys.right = false;
+            }
+        });
+
+        function startGame() {
+            gameState = 'PLAYING';
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            resetGame();
+        }
+
+        function restartGame() {
+            gameState = 'PLAYING';
+            gameOverScreen.classList.add('hidden');
+            resetGame();
+        }
+
+        function resetGame() {
+            score = 0;
+            lives = 3;
+            speed = baseSpeed;
+            enemies = [];
+            particles = [];
+            powerups = [];
+            player.x = CANVAS_WIDTH / 2 - CAR_WIDTH / 2;
+            player.velocityX = 0;
+            player.invincible = false;
+            player.invincibleTimer = 0;
+            spawnTimer = 0;
+            spawnInterval = 90;
+            screenShake = 0;
+            collisionFlash = 0;
+            powerupSpawnTimer = 0;
+            activePowerup = null;
+            powerupTimer = 0;
+            collectedPowerup = null;
+        }
+
+        function gameOver() {
+            gameState = 'GAME_OVER';
+            finalScoreEl.textContent = Math.floor(score);
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        function spawnEnemy() {
+            if (enemies.length >= MAX_ENEMIES) return;
+            
+            const lane = Math.floor(Math.random() * 3);
+            const x = lane * LANE_WIDTH + LANE_WIDTH / 2 - CAR_WIDTH / 2;
+            
+            // Check if spawn position is clear
+            for (const enemy of enemies) {
+                if (Math.abs(enemy.x - x) < CAR_WIDTH && enemy.y < 100) return;
+            }
+
+            enemies.push({
+                x: x,
+                y: -CAR_HEIGHT,
+                width: CAR_WIDTH,
+                height: CAR_HEIGHT,
+                speed: speed * (0.5 + Math.random() * 0.3),
+                color: COLORS.enemyColors[Math.floor(Math.random() * COLORS.enemyColors.length)],
+                passed: false
+            });
+        }
+
+        function spawnPowerup() {
+            const lane = Math.floor(Math.random() * 3);
+            const x = lane * LANE_WIDTH + LANE_WIDTH / 2 - POWERUP_SIZE / 2;
+            const rand = Math.random();
+            let type;
+            if (rand < 0.4) type = 'SPEED';
+            else if (rand < 0.7) type = 'ATTACK';
+            else type = 'LIFE';
+            
+            powerups.push({
+                x: x,
+                y: -POWERUP_SIZE,
+                width: POWERUP_SIZE,
+                height: POWERUP_SIZE,
+                type: type,
+                pulse: 0
+            });
+        }
+
+        function activatePowerup(type) {
+            if (type === 'SPEED') {
+                activePowerup = 'SPEED';
+                powerupTimer = POWERUPS.SPEED.duration;
+                speed = Math.min(20, speed + 8);
+            } else if (type === 'ATTACK') {
+                activePowerup = 'ATTACK';
+                powerupTimer = 30;
+                // Destroy all enemies
+                for (const enemy of enemies) {
+                    createParticles(enemy.x, enemy.y, '#ff6b6b');
+                    score += 100;
+                }
+                enemies = [];
+                screenShake = 20;
+            } else if (type === 'LIFE') {
+                if (lives < 5) {
+                    lives++;
+                    // Heart particles
+                    for (let i = 0; i < 10; i++) {
+                        particles.push({
+                            x: player.x + CAR_WIDTH/2,
+                            y: player.y + CAR_HEIGHT/2,
+                            vx: (Math.random() - 0.5) * 5,
+                            vy: (Math.random() - 0.5) * 5,
+                            life: 1,
+                            color: '#2ecc71'
+                        });
+                    }
+                }
+            }
+        }
+
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push({
+                    x: x + CAR_WIDTH / 2,
+                    y: y + CAR_HEIGHT / 2,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 1,
+                    color: color
+                });
+            }
+        }
+
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            // Update player
+            if (keys.left) player.velocityX -= player.acceleration;
+            if (keys.right) player.velocityX += player.acceleration;
+            player.velocityX *= player.friction;
+            player.velocityX = Math.max(-player.maxVelocity, Math.min(player.maxVelocity, player.velocityX));
+            player.x += player.velocityX;
+
+            // Boundary check
+            player.x = Math.max(10, Math.min(CANVAS_WIDTH - CAR_WIDTH - 10, player.x));
+
+            // Invincibility timer
+            if (player.invincible) {
+                player.invincibleTimer--;
+                if (player.invincibleTimer <= 0) {
+                    player.invincible = false;
+                }
+            }
+
+            // Update road
+            roadOffset += speed;
+            if (roadOffset >= 80) roadOffset = 0;
+
+            // Spawn enemies
+            spawnTimer++;
+            if (spawnTimer >= spawnInterval) {
+                spawnEnemy();
+                spawnTimer = 0;
+            }
+
+            // Spawn power-ups
+            powerupSpawnTimer++;
+            if (powerupSpawnTimer >= 300) { // Every ~5 seconds
+                spawnPowerup();
+                powerupSpawnTimer = 0;
+            }
+
+            // Update enemies
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+                enemy.y += enemy.speed;
+
+                // Check near miss
+                if (!enemy.passed && enemy.y > player.y + player.height) {
+                    enemy.passed = true;
+                    const distance = Math.abs((player.x + player.width / 2) - (enemy.x + enemy.width / 2));
+                    if (distance < LANE_WIDTH / 2 + NEAR_MISS_DISTANCE) {
+                        score += 50;
+                    }
+                }
+
+                // Remove off-screen enemies
+                if (enemy.y > CANVAS_HEIGHT) {
+                    enemies.splice(i, 1);
+                    continue;
+                }
+
+                // Collision check
+                if (!player.invincible && checkCollision(player, enemy)) {
+                    lives--;
+                    player.invincible = true;
+                    player.invincibleTimer = 90;
+                    speed = Math.max(3, speed - 1.5);
+                    screenShake = 15;
+                    collisionFlash = 10;
+                    createParticles(enemy.x, enemy.y, enemy.color);
+                    
+                    if (lives <= 0) {
+                        gameOver();
+                        return;
+                    }
+                }
+            }
+
+            // Update power-ups
+            for (let i = powerups.length - 1; i >= 0; i--) {
+                const powerup = powerups[i];
+                powerup.y += speed;
+                powerup.pulse += 0.1;
+
+                // Remove off-screen
+                if (powerup.y > CANVAS_HEIGHT) {
+                    powerups.splice(i, 1);
+                    continue;
+                }
+
+                // Check collection
+                if (checkCollision(player, powerup)) {
+                    collectedPowerup = powerup.type;
+                    powerups.splice(i, 1);
+                }
+            }
+
+            // Update active power-up
+            if (activePowerup) {
+                powerupTimer--;
+                if (powerupTimer <= 0) {
+                    if (activePowerup === 'SPEED') {
+                        speed = Math.max(baseSpeed, speed - 8);
+                    }
+                    activePowerup = null;
+                }
+            }
+
+            // Update particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.03;
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+
+            // Update score and difficulty
+            score += 1 + speed * 0.1;
+            
+            if (score > 1000 && spawnInterval > 60) {
+                spawnInterval = 70;
+                speed = Math.min(10, baseSpeed + 1);
+            }
+            if (score > 2000 && spawnInterval > 50) {
+                spawnInterval = 50;
+                speed = Math.min(12, baseSpeed + 2);
+            }
+            if (score > 3500 && spawnInterval > 40) {
+                spawnInterval = 40;
+                speed = Math.min(14, baseSpeed + 3);
+            }
+
+            // Gradually restore speed
+            if (speed < baseSpeed + 3) {
+                speed += 0.005;
+            }
+
+            // Update effects
+            if (screenShake > 0) screenShake--;
+            if (collisionFlash > 0) collisionFlash--;
+        }
+
+        function drawRoad() {
+            // Road background
+            ctx.fillStyle = COLORS.road;
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            // Road edges
+            ctx.fillStyle = COLORS.roadLine;
+            ctx.fillRect(0, 0, 8, CANVAS_HEIGHT);
+            ctx.fillRect(CANVAS_WIDTH - 8, 0, 8, CANVAS_HEIGHT);
+
+            // Lane markers
+            ctx.strokeStyle = COLORS.laneMarker;
+            ctx.setLineDash([40, 40]);
+            ctx.lineDashOffset = -roadOffset;
+            ctx.lineWidth = 4;
+
+            for (let i = 1; i < 3; i++) {
+                ctx.beginPath();
+                ctx.moveTo(i * LANE_WIDTH, 0);
+                ctx.lineTo(i * LANE_WIDTH, CANVAS_HEIGHT);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+        }
+
+        function drawCar(x, y, color, accentColor, isPlayer = false) {
+            // Shadow
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.beginPath();
+            ctx.roundRect(x + 5, y + 5, CAR_WIDTH, CAR_HEIGHT, 8);
+            ctx.fill();
+
+            // Car body
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.roundRect(x, y, CAR_WIDTH, CAR_HEIGHT, 8);
+            ctx.fill();
+
+            // Accent stripe
+            ctx.fillStyle = accentColor;
+            ctx.fillRect(x + 5, y + 15, CAR_WIDTH - 10, 8);
+            ctx.fillRect(x + 5, y + CAR_HEIGHT - 23, CAR_WIDTH - 10, 8);
+
+            // Windshield
+            ctx.fillStyle = 'rgba(100, 200, 255, 0.6)';
+            ctx.beginPath();
+            ctx.roundRect(x + 6, y + 28, CAR_WIDTH - 12, 20, 4);
+            ctx.fill();
+
+            // Headlights (for player) or taillights (for enemies)
+            if (isPlayer) {
+                ctx.fillStyle = '#ffff88';
+                ctx.fillRect(x + 4, y + 2, 8, 6);
+                ctx.fillRect(x + CAR_WIDTH - 12, y + 2, 8, 6);
+            } else {
+                ctx.fillStyle = '#ff4444';
+                ctx.fillRect(x + 4, y + CAR_HEIGHT - 8, 8, 6);
+                ctx.fillRect(x + CAR_WIDTH - 12, y + CAR_HEIGHT - 8, 8, 6);
+            }
+        }
+
+        function drawPlayer() {
+            if (player.invincible && Math.floor(player.invincibleTimer / 5) % 2 === 0) {
+                return; // Flicker effect
+            }
+
+            // Nitro flame effect
+            if (activePowerup === 'SPEED') {
+                const flameHeight = 20 + Math.random() * 15;
+                const flameWidth = 12 + Math.random() * 4;
+                
+                // Left flame
+                ctx.fillStyle = Math.random() > 0.5 ? '#ff6b00' : '#ffff00';
+                ctx.beginPath();
+                ctx.moveTo(player.x + 8, player.y + player.height);
+                ctx.lineTo(player.x + 8 - flameWidth/2, player.y + player.height + flameHeight);
+                ctx.lineTo(player.x + 8 + flameWidth/2, player.y + player.height + flameHeight);
+                ctx.fill();
+                
+                // Right flame
+                ctx.beginPath();
+                ctx.moveTo(player.x + player.width - 8, player.y + player.height);
+                ctx.lineTo(player.x + player.width - 8 - flameWidth/2, player.y + player.height + flameHeight);
+                ctx.lineTo(player.x + player.width - 8 + flameWidth/2, player.y + player.height + flameHeight);
+                ctx.fill();
+                
+                // Inner flame (white/yellow)
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.moveTo(player.x + 10, player.y + player.height);
+                ctx.lineTo(player.x + 10 - 4, player.y + player.height + flameHeight * 0.6);
+                ctx.lineTo(player.x + 10 + 4, player.y + player.height + flameHeight * 0.6);
+                ctx.fill();
+                
+                ctx.beginPath();
+                ctx.moveTo(player.x + player.width - 10, player.y + player.height);
+                ctx.lineTo(player.x + player.width - 10 - 4, player.y + player.height + flameHeight * 0.6);
+                ctx.lineTo(player.x + player.width - 10 + 4, player.y + player.height + flameHeight * 0.6);
+                ctx.fill();
+                
+                // Nitro glow around car
+                ctx.shadowColor = '#00ffff';
+                ctx.shadowBlur = 20 + Math.random() * 10;
+            }
+
+            drawCar(player.x, player.y, COLORS.playerCar, COLORS.playerAccent, true);
+            ctx.shadowBlur = 0;
+        }
+
+        function drawEnemies() {
+            for (const enemy of enemies) {
+                const accentColor = shadeColor(enemy.color, -30);
+                drawCar(enemy.x, enemy.y, enemy.color, accentColor, false);
+            }
+        }
+
+        function drawPowerups() {
+            for (const powerup of powerups) {
+                const pulseScale = 1 + Math.sin(powerup.pulse) * 0.1;
+                const size = POWERUP_SIZE * pulseScale;
+                const offset = (size - POWERUP_SIZE) / 2;
+                
+                // Glow effect
+                ctx.shadowColor = POWERUPS[powerup.type].color;
+                ctx.shadowBlur = 15;
+                
+                // Background circle
+                ctx.fillStyle = POWERUPS[powerup.type].color;
+                ctx.beginPath();
+                ctx.arc(powerup.x + POWERUP_SIZE/2, powerup.y + POWERUP_SIZE/2, size/2, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Icon
+                ctx.fillStyle = '#000';
+                ctx.font = 'bold 16px Orbitron';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(POWERUPS[powerup.type].icon, powerup.x + POWERUP_SIZE/2, powerup.y + POWERUP_SIZE/2);
+                
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        function drawCollectedPowerup() {
+            if (collectedPowerup) {
+                const powerup = POWERUPS[collectedPowerup];
+                ctx.fillStyle = powerup.color;
+                ctx.font = 'bold 16px Orbitron';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${powerup.icon} PRESS SPACE`, CANVAS_WIDTH / 2, CANVAS_HEIGHT - 20);
+            }
+        }
+
+        function drawParticles() {
+            for (const p of particles) {
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function drawHUD() {
+            // Score
+            ctx.fillStyle = COLORS.uiAccent;
+            ctx.font = 'bold 20px Orbitron';
+            ctx.textAlign = 'left';
+            ctx.fillText(`SCORE: ${Math.floor(score)}`, 20, 35);
+
+            // Speed
+            ctx.textAlign = 'right';
+            ctx.fillText(`${Math.floor(speed * 20)} km/h`, CANVAS_WIDTH - 20, 35);
+
+            // Lives
+            ctx.textAlign = 'center';
+            const maxLives = 5;
+            const lifeWidth = 24;
+            const startX = CANVAS_WIDTH / 2 - (maxLives * lifeWidth) / 2 + lifeWidth / 2;
+            for (let i = 0; i < maxLives; i++) {
+                const x = startX + i * lifeWidth;
+                if (i < lives) {
+                    ctx.fillStyle = COLORS.playerCar;
+                } else {
+                    ctx.fillStyle = 'rgba(231, 76, 60, 0.3)';
+                }
+                ctx.beginPath();
+                ctx.roundRect(x, 15, 20, 16, 4);
+                ctx.fill();
+            }
+
+            // Speed lines effect at high speed
+            if (speed > 8) {
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 5; i++) {
+                    const x = Math.random() * CANVAS_WIDTH;
+                    const y = Math.random() * CANVAS_HEIGHT;
+                    ctx.beginPath();
+                    ctx.moveTo(x, y);
+                    ctx.lineTo(x, y + 30);
+                    ctx.stroke();
+                }
+            }
+
+            // Active power-up indicator
+            if (activePowerup) {
+                const powerup = POWERUPS[activePowerup];
+                ctx.fillStyle = powerup.color;
+                ctx.font = 'bold 14px Orbitron';
+                ctx.textAlign = 'left';
+                ctx.fillText(`${powerup.icon} ${powerup.name}`, 20, 60);
+                
+                // Timer bar
+                const maxTime = activePowerup === 'SPEED' ? POWERUPS.SPEED.duration : 30;
+                const barWidth = (powerupTimer / maxTime) * 60;
+                ctx.fillStyle = 'rgba(255,255,255,0.3)';
+                ctx.fillRect(20, 65, 60, 6);
+                ctx.fillStyle = powerup.color;
+                ctx.fillRect(20, 65, barWidth, 6);
+            }
+        }
+
+        function drawEffects() {
+            // Screen shake
+            if (screenShake > 0) {
+                ctx.save();
+                ctx.translate(
+                    (Math.random() - 0.5) * screenShake,
+                    (Math.random() - 0.5) * screenShake
+                );
+            }
+
+            // Collision flash
+            if (collisionFlash > 0) {
+                ctx.fillStyle = `rgba(231, 76, 60, ${collisionFlash / 20})`;
+                ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            }
+        }
+
+        function shadeColor(color, percent) {
+            const num = parseInt(color.replace('#', ''), 16);
+            const amt = Math.round(2.55 * percent);
+            const R = (num >> 16) + amt;
+            const G = (num >> 8 & 0x00FF) + amt;
+            const B = (num & 0x0000FF) + amt;
+            return '#' + (0x1000000 + 
+                (R < 255 ? R < 1 ? 0 : R : 255) * 0x10000 + 
+                (G < 255 ? G < 1 ? 0 : G : 255) * 0x100 + 
+                (B < 255 ? B < 1 ? 0 : B : 255)
+            ).toString(16).slice(1);
+        }
+
+        function draw() {
+            ctx.save();
+            
+            // Apply screen shake
+            if (screenShake > 0) {
+                ctx.translate(
+                    (Math.random() - 0.5) * screenShake,
+                    (Math.random() - 0.5) * screenShake
+                );
+            }
+
+            drawRoad();
+            drawPowerups();
+            drawEnemies();
+            drawPlayer();
+            drawParticles();
+            drawEffects();
+            drawHUD();
+            drawCollectedPowerup();
+
+            ctx.restore();
+
+            // Collision flash (outside shake transform)
+            if (collisionFlash > 0) {
+                ctx.fillStyle = `rgba(231, 76, 60, ${collisionFlash / 30})`;
+                ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start the game loop
+        gameLoop();
+    </script>
+</body>
+</html>
